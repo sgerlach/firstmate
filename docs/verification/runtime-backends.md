@@ -2420,26 +2420,35 @@ A throwaway scout was spawned through `bin/fm-spawn.sh --scout --harness omp --m
 
 `FM_OMP_LIVE_E2E=1 tests/fm-omp-primary-live-e2e.test.sh` refreshes the primary evidence; the worker path above is refreshed by repeating the scout dispatch after any omp upgrade.
 
-## Pi single-bang AWS SSO login notice
+## Pi single-bang cloud CLI login notices
 
-Verified on 2026-11-24 UTC on macOS 27.0.1 arm64 with installed Pi 1.6.0, Node 24.21.0 and tmux 3.6a.
-The operator contract is owned by [configuration](../configuration.md#pi-single-bang-aws-sso-login-notice).
-The default-on live guard drives a real interactive Pi in a private tmux server.
-A faux in-process provider records every request it receives, a fake `aws` prints canary URL, code, stderr and result lines, and the home, agent, session and temporary directories are scratch; no request reaches an inference endpoint.
+Verified on 2026-12-07 UTC on macOS 27.0.1 arm64 with installed Pi 1.7.0, Node 24.21.0 and tmux 3.6a.
+The operator contract is owned by [configuration](../configuration.md#pi-single-bang-cloud-cli-login-notices).
+Two default-on live guards each drive a real interactive Pi in a private tmux server, with only a request probe and `.pi/extensions/fm-cloud-cli-login.ts` loaded.
+A faux in-process provider records every request it receives, and fake `aws`, `gcloud` and `az` print canary URL, code, account, stderr and result lines.
+The home, agent, session and temporary directories are scratch, and so are the Google Cloud and Azure configuration directories; no request reaches an inference endpoint.
+The Google Cloud and Azure guard refuses to start unless the scratch PATH reaches its fake `gcloud` and `az` first.
 
 ```sh
 bash tests/fm-pi-aws-sso-login-live-e2e.test.sh
-ok - Pi 1.6.0: a profile login shows its output live, withholds it from the model and notifies after its own record
-ok - Pi 1.6.0: SSO session and bare logins notify with only the typed selector
-ok - Pi 1.6.0: a failed login keeps its output on screen only, and Firstmate gets no notice
-ok - Pi 1.6.0: Escape cancels a login without a notice, and no session or output file holds its raw output
-ok - Pi 1.6.0: a double-bang login stays stock: shown, excluded from context, and silent
-ok - Pi 1.6.0: ordinary commands, model tool calls and ambiguous shell forms stay stock
+ok - Pi 1.7.0: a profile login shows its output live, withholds it from the model and notifies after its own record
+ok - Pi 1.7.0: SSO session and bare logins notify with only the typed selector
+ok - Pi 1.7.0: a failed login keeps its output on screen only, and Firstmate gets no notice
+ok - Pi 1.7.0: Escape cancels a login without a notice, and no session or output file holds its raw output
+ok - Pi 1.7.0: a double-bang login stays stock: shown, excluded from context, and silent
+ok - Pi 1.7.0: ordinary commands, model tool calls and ambiguous shell forms stay stock
+bash tests/fm-pi-gcloud-az-login-live-e2e.test.sh
+ok - Pi 1.7.0: a Google Cloud login shows its output live, withholds it from the model and notifies after its own record
+ok - Pi 1.7.0: an Azure login shows its device code live, withholds it from the model and notifies after its own record
+ok - Pi 1.7.0: failed Google Cloud and Azure logins keep their output on screen only, and Firstmate gets no notice
+ok - Pi 1.7.0: Escape cancels Google Cloud and Azure logins without a notice, and no session or output file holds their raw output
+ok - Pi 1.7.0: double-bang Google Cloud and Azure logins stay stock: shown, excluded from context, and silent
+ok - Pi 1.7.0: application-default, value-carrying, compound and script logins stay stock
+ok - Pi 1.7.0: model tool calls that run gcloud auth login or az login stay stock and add no notice
 ```
 
-The guard's positive controls show the canaries reaching a model request through an ordinary single-bang command, a model `bash` tool call and an unrecognized `&&` form, so an absent canary in the login cases is not a blind check.
-`tests/fm-pi-aws-sso-login.test.sh` pins recognition, output withholding, delivery options and the worker gate without a running Pi.
-`tests/fm-pi-primary-types.test.sh` typechecks both files strictly with TypeScript 7.0.2.
-Against Pi 1.1.0 it passed; against Pi 1.2.0 and 1.6.0 it reported no error in either file, only errors in other tracked extensions.
-Only Pi 1.6.0 ran live.
-No Linux, Windows, pi-signed, omp, RPC-mode or native-adapter run is claimed.
+The positive controls show the canaries reaching a model request through an ordinary single-bang command, a model `bash` tool call for each CLI, unrecognized `&&` forms, `gcloud auth application-default login`, `az login --tenant <tenant>` and a script that runs `az login`, so an absent canary in the login cases is not a blind check.
+`tests/fm-pi-aws-sso-login.test.sh` and `tests/fm-pi-gcloud-az-login.test.sh` pin recognition, the notice text, output withholding, the shared widget, delivery options and the worker gate without a running Pi.
+`tests/fm-pi-primary-types.test.sh` typechecks the extension and both of its libraries strictly with TypeScript 7.0.2.
+Against Pi 1.7.0 it reported no error in those three files, only errors in other tracked extensions; no other Pi version was typechecked, and only Pi 1.7.0 ran live.
+The fakes cannot show how the real `gcloud` and `az` behave with no keyboard input or terminal, so no real login or real CLI behavior is claimed, and no Linux, Windows, pi-signed, omp, RPC-mode or native-adapter run is claimed.

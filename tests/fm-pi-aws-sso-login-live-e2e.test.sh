@@ -120,7 +120,7 @@ TS
 
 printf '0\nnow\n' >"$CONTROL"
 tmux -L "$SOCKET" new-session -d -s "$SESSION" -x 200 -y 50 \
-  "cd '$PROJECT' && env -u FM_TASK_ID -u FM_TASK_INBOX FM_HOME='$TMP_ROOT/home' FM_STATE_OVERRIDE='$TMP_ROOT/home/state' TMPDIR='$TMP_ROOT/tmp' PATH='$TMP_ROOT/bin:$PATH' PI_CODING_AGENT_DIR='$TMP_ROOT/agent' PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 SSO_PROBE_DIR='$PROBE' SSO_FAKE_AWS_CONTROL='$CONTROL' SSO_FAKE_AWS_RELEASE='$RELEASE' pi --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./request-probe.ts -e '$ROOT/.pi/extensions/fm-aws-sso-login.ts' --model aws-sso-login-probe/deterministic --session-dir '$TMP_ROOT/sessions'; sleep 60"
+  "cd '$PROJECT' && env -u FM_TASK_ID -u FM_TASK_INBOX FM_HOME='$TMP_ROOT/home' FM_STATE_OVERRIDE='$TMP_ROOT/home/state' TMPDIR='$TMP_ROOT/tmp' PATH='$TMP_ROOT/bin:$PATH' PI_CODING_AGENT_DIR='$TMP_ROOT/agent' PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 SSO_PROBE_DIR='$PROBE' SSO_FAKE_AWS_CONTROL='$CONTROL' SSO_FAKE_AWS_RELEASE='$RELEASE' pi --approve --no-context-files --no-skills --no-prompt-templates --no-extensions -e ./request-probe.ts -e '$ROOT/.pi/extensions/fm-cloud-cli-login.ts' --model aws-sso-login-probe/deterministic --session-dir '$TMP_ROOT/sessions'; sleep 60"
 
 pane() { tmux -L "$SOCKET" capture-pane -p -J -t "$SESSION" -S -200 2>/dev/null; }
 screen() { tmux -L "$SOCKET" capture-pane -p -J -t "$SESSION" 2>/dev/null; }

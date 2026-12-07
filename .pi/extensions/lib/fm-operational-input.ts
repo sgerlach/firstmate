@@ -15,6 +15,8 @@ export const FIRSTMATE_CURRENT_OPERATIONAL_KINDS = [
   "launch-brief",
   "branch-outcome",
   "aws-sso-login",
+  "gcloud-auth-login",
+  "az-login",
 ] as const;
 
 export type FirstmateCurrentOperationalKind =

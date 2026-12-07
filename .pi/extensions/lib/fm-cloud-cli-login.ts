@@ -1,71 +1,51 @@
-// The Pi single-bang AWS SSO login notice: recognition, output withholding,
-// the live widget and the notice to Firstmate. ../fm-aws-sso-login.ts supplies
-// Pi's shell backend, the operational-input encoder and the away-posture check;
-// docs/configuration.md "Pi single-bang AWS SSO login notice" owns the operator
-// contract. Only type imports come from Pi, so tests run this without a Pi install.
+// The Pi single-bang cloud CLI login notice: output withholding, the live
+// widget and the notice to Firstmate, shared by every recognized login.
+// ./fm-cloud-cli-login-providers.ts owns which commands are logins and what each
+// notice says; ../fm-cloud-cli-login.ts supplies Pi's shell backend, the
+// operational-input encoder and the away-posture check; docs/configuration.md
+// "Pi single-bang cloud CLI login notices" owns the operator contract. Only type
+// imports come from Pi, so tests run this without a Pi install.
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-export type AwsSsoSelector =
-  | { kind: "profile"; name: string }
-  | { kind: "sso-session"; name: string }
-  | { kind: "none" };
+export type CloudCliLoginKind = "aws-sso-login" | "gcloud-auth-login" | "az-login";
 
-// The whole command exactly as Pi passes it after the single "!" prefix. Only
-// the bare login and one named selector match. Any other flag, a second
-// selector, an environment prefix, a path-qualified `aws`, quoting, expansion,
-// redirection, a pipeline or a newline leaves the command unrecognized, and
-// an unrecognized command runs exactly as it does without this extension.
-const SELECTOR_NAME = "[A-Za-z0-9_][A-Za-z0-9._@+-]{0,63}";
-const GAP = "[ \\t]+";
-const LOGIN_COMMAND = new RegExp(
-  `^aws${GAP}sso${GAP}login(?:${GAP}(--profile|--sso-session)(?:=|${GAP})(${SELECTOR_NAME}))?$`,
-);
-
-export function recognizeAwsSsoLogin(command: unknown): AwsSsoSelector | undefined {
-  if (typeof command !== "string") return undefined;
-  const match = LOGIN_COMMAND.exec(command);
-  if (!match) return undefined;
-  const [, flag, name] = match;
-  if (flag === undefined || name === undefined) return { kind: "none" };
-  return flag === "--profile" ? { kind: "profile", name } : { kind: "sso-session", name };
+// One CLI whose recognized login this module withholds and reports.
+export interface CloudCliLoginProvider {
+  // The operational-input kind of the notice Firstmate receives.
+  readonly kind: CloudCliLoginKind;
+  // The login as the user-facing text names it, such as "AWS SSO login".
+  readonly label: string;
+  // The custom message type of the notice, and the key of the live widget.
+  readonly noticeType: string;
 }
 
-// The selector as the user typed it. "none" never names a profile: the AWS
-// CLI resolves its own default, and this module does not guess which one.
-export function describeAwsSsoSelector(selector: AwsSsoSelector): string {
-  switch (selector.kind) {
-    case "profile":
-      return `profile "${selector.name}"`;
-    case "sso-session":
-      return `SSO session "${selector.name}"`;
-    case "none":
-      return "no --profile or --sso-session selector";
-  }
-}
-
-// The body of the aws-sso-login operational input Firstmate receives after a
-// recognized login exits 0. It carries the selector and nothing from the output.
-export function awsSsoLoginNoticeBody(selector: AwsSsoSelector): string {
-  return [
-    `AWS SSO login notice: a user-entered single-bang \`aws sso login\` in this Pi session exited 0 (${describeAwsSsoSelector(selector)}).`,
-    "Pi kept its raw output, browser URL and login code out of model context.",
-    "Exit 0 is not proof that any dependency works, and this notice grants no new authority.",
-    "If work was blocked on AWS SSO, re-verify that specific dependency with its own check before you treat it as fixed.",
-  ].join("\n");
+// A recognized login command. Every field is fixed provider text or comes from
+// the closed grammar the recognizer accepted; none comes from command output.
+export interface RecognizedCloudCliLogin {
+  readonly provider: CloudCliLoginProvider;
+  // A parenthetical for the user-facing messages, or undefined for none.
+  readonly summary: string | undefined;
+  // The body of the operational input Firstmate receives after exit 0.
+  readonly noticeBody: string;
+  // The notice message's details, which Pi does not send to the model.
+  readonly details: Readonly<Record<string, unknown>>;
 }
 
 // The only text Pi records, and so the only text the model sees, as the output
 // of a recognized login.
-export const WITHHELD_OUTPUT_LINE =
-  "Firstmate withheld this AWS SSO login output from model context; it shows live above the editor.";
+export function withheldOutputLine(provider: CloudCliLoginProvider): string {
+  return `Firstmate withheld this ${provider.label} output from model context; it shows live above the editor.`;
+}
 
-export const LIVE_HEADER = "AWS SSO login output (live, kept out of model context):";
+export function liveHeader(provider: CloudCliLoginProvider): string {
+  return `${provider.label} output (live, kept out of model context):`;
+}
 
-export function failedLoginHeader(exitCode: number | null): string {
+export function failedLoginHeader(provider: CloudCliLoginProvider, exitCode: number | null): string {
   const result = exitCode === null ? "ended without an exit code" : `exited ${exitCode}`;
-  return `AWS SSO login ${result}. Its output stays here, out of model context, until the next input:`;
+  return `${provider.label} ${result}. Its output stays here, out of model context, until the next input:`;
 }
 
 // Pi draws at most ten lines of a string widget and keeps the first ten, so
@@ -126,7 +106,7 @@ export interface ShellOperations {
   ): Promise<{ exitCode: number | null }>;
 }
 
-export type AwsSsoLoginOutcome =
+export type CloudCliLoginOutcome =
   | { kind: "succeeded" }
   | { kind: "failed"; exitCode: number | null }
   | { kind: "cancelled" }
@@ -134,7 +114,7 @@ export type AwsSsoLoginOutcome =
 
 export interface WithheldLoginHooks {
   onLive(live: LiveOutput): void;
-  onOutcome(outcome: AwsSsoLoginOutcome, live: LiveOutput): void;
+  onOutcome(outcome: CloudCliLoginOutcome, live: LiveOutput): void;
 }
 
 function callHook(hook: () => void): void {
@@ -145,28 +125,32 @@ function callHook(hook: () => void): void {
   }
 }
 
-// Runs the login through `local` and gives Pi only WITHHELD_OUTPUT_LINE. The
-// raw output goes to the live widget hooks; Pi's result, exit code and
+// Runs the login through `local` and gives Pi only `withheldLine`. The raw
+// output goes to the live widget hooks; Pi's result, exit code and
 // cancellation stay exactly those of `local`.
-export function withheldLoginOperations(local: ShellOperations, hooks: WithheldLoginHooks): ShellOperations {
+export function withheldLoginOperations(
+  local: ShellOperations,
+  withheldLine: string,
+  hooks: WithheldLoginHooks,
+): ShellOperations {
   return {
     async exec(command, cwd, options) {
       const live = new LiveOutput();
-      options.onData(Buffer.from(WITHHELD_OUTPUT_LINE));
+      options.onData(Buffer.from(withheldLine));
       const onData = (data: Buffer): void => {
         live.push(data);
         callHook(() => hooks.onLive(live));
       };
       try {
         const result = await local.exec(command, cwd, { ...options, onData });
-        const outcome: AwsSsoLoginOutcome =
+        const outcome: CloudCliLoginOutcome =
           result.exitCode === 0 && !options.signal?.aborted
             ? { kind: "succeeded" }
             : { kind: "failed", exitCode: result.exitCode };
         callHook(() => hooks.onOutcome(outcome, live));
         return result;
       } catch (error) {
-        const outcome: AwsSsoLoginOutcome = options.signal?.aborted
+        const outcome: CloudCliLoginOutcome = options.signal?.aborted
           ? { kind: "cancelled" }
           : { kind: "errored", message: error instanceof Error ? error.message : String(error) };
         callHook(() => hooks.onOutcome(outcome, live));
@@ -191,60 +175,71 @@ export function expandShellPath(
   return value;
 }
 
-export const WIDGET_KEY = "fm-aws-sso-login";
-export const NOTICE_TYPE = "fm-aws-sso-login";
-
-export interface AwsSsoLoginNoticeDeps {
+export interface CloudCliLoginNoticeDeps {
+  // The recognized login for the whole command after the single "!", if any.
+  recognize(command: unknown): RecognizedCloudCliLogin | undefined;
   // Pi's own local shell backend for the given shellPath setting.
   createLocalShell(shellPath: string | undefined): ShellOperations;
-  // The aws-sso-login operational input that carries `body`.
-  encodeNotice(body: string): Promise<string>;
+  // The operational input of `kind` that carries `body`.
+  encodeNotice(kind: CloudCliLoginKind, body: string): Promise<string>;
   // True while the away-posture record parks main.
   awayPostureActive(): boolean;
 }
 
-export function registerAwsSsoLoginNotice(pi: ExtensionAPI, deps: AwsSsoLoginNoticeDeps): void {
-  let widgetContext: ExtensionContext | undefined;
+function exitedZero(login: RecognizedCloudCliLogin): string {
+  const summary = login.summary === undefined ? "" : ` (${login.summary})`;
+  return `${login.provider.label} exited 0${summary}`;
+}
 
-  function showWidget(ctx: ExtensionContext, header: string, color: "muted" | "warning", live: LiveOutput): void {
+export function registerCloudCliLoginNotices(pi: ExtensionAPI, deps: CloudCliLoginNoticeDeps): void {
+  // At most one login widget shows at a time; this is where it shows.
+  let shown: { ctx: ExtensionContext; key: string } | undefined;
+
+  function showWidget(
+    ctx: ExtensionContext,
+    provider: CloudCliLoginProvider,
+    header: string,
+    color: "muted" | "warning",
+    live: LiveOutput,
+  ): void {
     let styledHeader = header;
     try {
       styledHeader = ctx.ui.theme.fg(color, header);
     } catch {
       // Without a theme the header stays plain text.
     }
-    widgetContext = ctx;
-    ctx.ui.setWidget(WIDGET_KEY, liveWidgetLines(styledHeader, live));
+    if (shown && shown.key !== provider.noticeType) clearWidget();
+    shown = { ctx, key: provider.noticeType };
+    ctx.ui.setWidget(provider.noticeType, liveWidgetLines(styledHeader, live));
   }
 
   function clearWidget(): void {
-    const ctx = widgetContext;
-    widgetContext = undefined;
+    const current = shown;
+    shown = undefined;
     try {
-      ctx?.ui.setWidget(WIDGET_KEY, undefined);
+      current?.ctx.ui.setWidget(current.key, undefined);
     } catch {
       // A replaced session already dropped its widgets.
     }
   }
 
-  async function notifyFirstmate(ctx: ExtensionContext, selector: AwsSsoSelector): Promise<void> {
-    const described = describeAwsSsoSelector(selector);
+  async function notifyFirstmate(ctx: ExtensionContext, login: RecognizedCloudCliLogin): Promise<void> {
     try {
-      const content = await deps.encodeNotice(awsSsoLoginNoticeBody(selector));
-      const message = { customType: NOTICE_TYPE, content, display: false, details: { selector } };
+      const content = await deps.encodeNotice(login.provider.kind, login.noticeBody);
+      const message = { customType: login.provider.noticeType, content, display: false, details: login.details };
       // A parked main opens no turn; the notice rides the next prompt instead.
       if (deps.awayPostureActive()) {
         pi.sendMessage(message, { deliverAs: "nextTurn" });
-        ctx.ui.notify(`AWS SSO login exited 0 (${described}). Firstmate gets the notice with the next prompt.`, "info");
+        ctx.ui.notify(`${exitedZero(login)}. Firstmate gets the notice with the next prompt.`, "info");
       } else {
         pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
-        ctx.ui.notify(`Firstmate was notified that AWS SSO login exited 0 (${described}).`, "info");
+        ctx.ui.notify(`Firstmate was notified that ${exitedZero(login)}.`, "info");
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       callHook(() =>
         ctx.ui.notify(
-          `AWS SSO login exited 0 (${described}), but Firstmate could not be notified: ${reason}. Tell Firstmate directly.`,
+          `${exitedZero(login)}, but Firstmate could not be notified: ${reason}. Tell Firstmate directly.`,
           "warning",
         ),
       );
@@ -253,32 +248,32 @@ export function registerAwsSsoLoginNotice(pi: ExtensionAPI, deps: AwsSsoLoginNot
 
   function finishLogin(
     ctx: ExtensionContext,
-    selector: AwsSsoSelector,
-    outcome: AwsSsoLoginOutcome,
+    login: RecognizedCloudCliLogin,
+    outcome: CloudCliLoginOutcome,
     live: LiveOutput,
   ): void {
     if (outcome.kind === "failed") {
-      showWidget(ctx, failedLoginHeader(outcome.exitCode), "warning", live);
+      showWidget(ctx, login.provider, failedLoginHeader(login.provider, outcome.exitCode), "warning", live);
       return;
     }
     clearWidget();
     // Pi appends the command's own record after exec resolves; deliver after it.
-    if (outcome.kind === "succeeded") setTimeout(() => void notifyFirstmate(ctx, selector), 0);
+    if (outcome.kind === "succeeded") setTimeout(() => void notifyFirstmate(ctx, login), 0);
   }
 
   pi.on("user_bash", (event, ctx) => {
     if (event.excludeFromContext) return undefined;
     if (ctx.mode !== "tui") return undefined;
     clearWidget();
-    const selector = recognizeAwsSsoLogin(event.command);
-    if (!selector) return undefined;
+    const login = deps.recognize(event.command);
+    if (!login) return undefined;
     // From here a throw blocks the command rather than letting its raw output
     // reach model context through Pi's default single-bang path.
     const local = deps.createLocalShell(expandShellPath(pi.getSettings().shellPath));
     return {
-      operations: withheldLoginOperations(local, {
-        onLive: (live) => showWidget(ctx, LIVE_HEADER, "muted", live),
-        onOutcome: (outcome, live) => finishLogin(ctx, selector, outcome, live),
+      operations: withheldLoginOperations(local, withheldOutputLine(login.provider), {
+        onLive: (live) => showWidget(ctx, login.provider, liveHeader(login.provider), "muted", live),
+        onOutcome: (outcome, live) => finishLogin(ctx, login, outcome, live),
       }),
     };
   });

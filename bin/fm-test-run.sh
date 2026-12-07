@@ -379,7 +379,8 @@ family_for_basename() {
     fm-calm-claude-mod-plugin.test.sh|fm-calm-claude-mod-live-e2e.test.sh|\
     fm-calm-pi-queue-retention-live-e2e.test.sh|\
     fm-herdr-submit-confirm-live-e2e.test.sh|\
-    fm-pi-aws-sso-login.test.sh|fm-pi-aws-sso-login-live-e2e.test.sh)
+    fm-pi-aws-sso-login.test.sh|fm-pi-aws-sso-login-live-e2e.test.sh|\
+    fm-pi-gcloud-az-login.test.sh|fm-pi-gcloud-az-login-live-e2e.test.sh)
       printf '%s\n' live-harness-optin
       ;;
     fm-backend-herdr.test.sh|fm-backend-tmux-smoke.test.sh|fm-backend.test.sh|\

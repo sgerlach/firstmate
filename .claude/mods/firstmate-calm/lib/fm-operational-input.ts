@@ -33,6 +33,8 @@ export const FIRSTMATE_OPERATIONAL_GENERIC_KINDS = [
   "launch-brief",
   "branch-outcome",
   "aws-sso-login",
+  "gcloud-auth-login",
+  "az-login",
 ] as const;
 
 const FROMFIRST_LABEL = "[fm-from-firstmate]";

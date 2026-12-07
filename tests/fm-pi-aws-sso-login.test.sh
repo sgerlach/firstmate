@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Executes the Pi single-bang AWS SSO login notice against fake Pi, shell and
-# encoder objects: recognition, output withholding, the live widget, the notice
-# and its delivery options, and the paths that must stay untouched. The real
+# Executes the Pi single-bang AWS SSO login notice, and the cloud CLI login
+# machinery it shares, against fake Pi, shell and encoder objects: recognition,
+# output withholding, the live widget, the notice and its delivery options, and
+# the paths that must stay untouched. The AWS text is pinned literally. The real
 # operational-input encoder runs once; the entrypoint's worker gate runs against
 # the installed Pi package when it is present. No model, tmux or live home.
 # tests/fm-pi-aws-sso-login-live-e2e.test.sh proves the same contract in a real
-# interactive Pi.
+# interactive Pi; tests/fm-pi-gcloud-az-login.test.sh covers the Google Cloud
+# and Azure CLI logins.
 set -eu
 
 # shellcheck source=tests/lib.sh
@@ -18,14 +20,24 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 
 const root = process.env.FM_SSO_TEST_ROOT as string;
-const lib = await import(`${root}/.pi/extensions/lib/fm-aws-sso-login.ts`);
+const lib = await import(`${root}/.pi/extensions/lib/fm-cloud-cli-login.ts`);
+const providers = await import(`${root}/.pi/extensions/lib/fm-cloud-cli-login-providers.ts`);
 const { runCommandAsync } = await import(`${root}/.pi/extensions/lib/fm-async-exec.ts`);
 const operational = await import(`${root}/.pi/extensions/lib/fm-operational-input.ts`);
 const {
-  recognizeAwsSsoLogin, describeAwsSsoSelector, awsSsoLoginNoticeBody, WITHHELD_OUTPUT_LINE,
-  LIVE_HEADER, failedLoginHeader, LIVE_TAIL_LINES, displayLine, LiveOutput, liveWidgetLines,
-  withheldLoginOperations, expandShellPath, registerAwsSsoLoginNotice, WIDGET_KEY, NOTICE_TYPE,
+  withheldOutputLine, liveHeader, LIVE_TAIL_LINES, displayLine, LiveOutput, liveWidgetLines,
+  withheldLoginOperations, expandShellPath, registerCloudCliLoginNotices,
 } = lib;
+const {
+  recognizeAwsSsoLogin, describeAwsSsoSelector, awsSsoLoginNoticeBody, recognizeCloudCliLogin, AWS_SSO_LOGIN,
+} = providers;
+// The AWS text and keys as the AWS-only notice first shipped them.
+const WITHHELD_OUTPUT_LINE =
+  "Firstmate withheld this AWS SSO login output from model context; it shows live above the editor.";
+const LIVE_HEADER = "AWS SSO login output (live, kept out of model context):";
+const WIDGET_KEY = "fm-aws-sso-login";
+const NOTICE_TYPE = "fm-aws-sso-login";
+const failedLoginHeader = (exitCode: number | null) => lib.failedLoginHeader(AWS_SSO_LOGIN, exitCode);
 
 async function check(name: string, body: () => void | Promise<void>): Promise<void> {
   try {
@@ -55,7 +67,7 @@ function fakeLocal(result: { exitCode: number | null } | Error, chunks: string[]
 
 function piHarness({ mode = "tui", shellPath = undefined as unknown, away = false, encode = undefined as any, local = fakeLocal({ exitCode: 0 }) as any } = {}) {
   const handlers = new Map<string, any>();
-  const sends: any[] = [], widgets: any[] = [], notices: any[] = [], shells: any[] = [];
+  const sends: any[] = [], widgets: any[] = [], notices: any[] = [], shells: any[] = [], kinds: any[] = [];
   const ctx: any = {
     mode,
     ui: {
@@ -68,9 +80,10 @@ function piHarness({ mode = "tui", shellPath = undefined as unknown, away = fals
     getSettings() { return { shellPath }; },
     sendMessage(message: any, options: any) { sends.push({ message, options }); },
   };
-  registerAwsSsoLoginNotice(pi, {
+  registerCloudCliLoginNotices(pi, {
+    recognize: recognizeCloudCliLogin,
     createLocalShell(path: string | undefined) { shells.push(path); return local; },
-    encodeNotice: encode ?? (async (body: string) => `ENCODED:${body}`),
+    encodeNotice: encode ?? (async (kind: string, body: string) => { kinds.push(kind); return `ENCODED:${body}`; }),
     awayPostureActive: () => away,
   });
   const bang = (command: string, excludeFromContext = false) =>
@@ -83,8 +96,24 @@ function piHarness({ mode = "tui", shellPath = undefined as unknown, away = fals
     });
     return { result, piText: Buffer.concat(piData).toString("utf8") };
   }
-  return { handlers, sends, widgets, notices, shells, ctx, bang, run, local };
+  return { handlers, sends, widgets, notices, shells, kinds, ctx, bang, run, local };
 }
+
+await check("the shared machinery keeps the AWS text and keys exactly", () => {
+  assert.equal(withheldOutputLine(AWS_SSO_LOGIN), WITHHELD_OUTPUT_LINE);
+  assert.equal(liveHeader(AWS_SSO_LOGIN), LIVE_HEADER);
+  assert.equal(failedLoginHeader(2),
+    "AWS SSO login exited 2. Its output stays here, out of model context, until the next input:");
+  assert.equal(failedLoginHeader(null),
+    "AWS SSO login ended without an exit code. Its output stays here, out of model context, until the next input:");
+  assert.deepEqual(AWS_SSO_LOGIN, { kind: "aws-sso-login", label: "AWS SSO login", noticeType: NOTICE_TYPE });
+  assert.equal(awsSsoLoginNoticeBody({ kind: "profile", name: "dev" }), [
+    'AWS SSO login notice: a user-entered single-bang `aws sso login` in this Pi session exited 0 (profile "dev").',
+    "Pi kept its raw output, browser URL and login code out of model context.",
+    "Exit 0 is not proof that any dependency works, and this notice grants no new authority.",
+    "If work was blocked on AWS SSO, re-verify that specific dependency with its own check before you treat it as fixed.",
+  ].join("\n"));
+});
 
 await check("recognizes the bare login and one profile or SSO session selector", () => {
   assert.deepEqual(recognizeAwsSsoLogin("aws sso login"), { kind: "none" });
@@ -161,7 +190,7 @@ await check("live output keeps the newest non-blank lines across split chunks an
 await check("withheld operations give Pi only the fixed line and pass the result through", async () => {
   const local = fakeLocal({ exitCode: 0 });
   const lives: string[][] = [], outcomes: any[] = [];
-  const ops = withheldLoginOperations(local, {
+  const ops = withheldLoginOperations(local, WITHHELD_OUTPUT_LINE, {
     onLive: (live: any) => lives.push(live.tail(9)),
     onOutcome: (outcome: any, live: any) => outcomes.push({ outcome, tail: live.tail(9) }),
   });
@@ -185,7 +214,7 @@ await check("withheld operations give Pi only the fixed line and pass the result
 await check("withheld operations classify failure, cancellation and errors and keep Pi's view", async () => {
   async function outcomeOf(local: any, signal?: AbortSignal) {
     const outcomes: any[] = [];
-    const ops = withheldLoginOperations(local, { onLive() {}, onOutcome: (o: any) => outcomes.push(o) });
+    const ops = withheldLoginOperations(local, WITHHELD_OUTPUT_LINE, { onLive() {}, onOutcome: (o: any) => outcomes.push(o) });
     let thrown: unknown;
     try {
       await ops.exec("aws sso login", "/fixture", { onData() {}, signal });
@@ -206,7 +235,7 @@ await check("withheld operations classify failure, cancellation and errors and k
   const broken = await outcomeOf(fakeLocal(new Error("Custom shell path not found: /x")));
   assert.deepEqual(broken.outcomes, [{ kind: "errored", message: "Custom shell path not found: /x" }]);
   assert.match(String(broken.thrown), /Custom shell path not found/);
-  const ops = withheldLoginOperations(fakeLocal({ exitCode: 0 }), {
+  const ops = withheldLoginOperations(fakeLocal({ exitCode: 0 }), WITHHELD_OUTPUT_LINE, {
     onLive() { throw new Error("widget gone"); },
     onOutcome() { throw new Error("notice gone"); },
   });
@@ -258,6 +287,7 @@ await check("a successful login shows live output, clears it and notifies after 
   assert.equal(message.customType, NOTICE_TYPE);
   assert.equal(message.display, false);
   assert.deepEqual(message.details, { selector: { kind: "profile", name: "dev" } });
+  assert.deepEqual(h.kinds, ["aws-sso-login"]);
   assert.equal(message.content, `ENCODED:${awsSsoLoginNoticeBody({ kind: "profile", name: "dev" })}`);
   assert.doesNotMatch(JSON.stringify(h.sends), /RAW-(URL|CODE)-CANARY/);
   assert.deepEqual(h.notices, [{ text: 'Firstmate was notified that AWS SSO login exited 0 (profile "dev").', level: "info" }]);
@@ -334,13 +364,14 @@ await check("an encoder failure tells the user instead of sending an untyped not
 
 await check("a shell backend that cannot start blocks the recognized command", () => {
   const handlers = new Map<string, any>();
-  registerAwsSsoLoginNotice({
+  registerCloudCliLoginNotices({
     on: (name: string, fn: any) => handlers.set(name, fn),
     getSettings: () => ({ shellPath: "/missing/bash" }),
     sendMessage() {},
   } as any, {
+    recognize: recognizeCloudCliLogin,
     createLocalShell() { throw new Error("Custom shell path not found: /missing/bash"); },
-    encodeNotice: async (body: string) => body,
+    encodeNotice: async (_kind: string, body: string) => body,
     awayPostureActive: () => false,
   });
   assert.throws(
@@ -376,13 +407,13 @@ if [ ! -d "$PI_PACKAGE_DIR" ]; then
 fi
 TMP_ROOT=$(fm_test_tmproot fm-pi-aws-sso-login)
 mkdir -p "$TMP_ROOT/.pi/extensions/lib" "$TMP_ROOT/node_modules/@earendil-works"
-cp "$ROOT/.pi/extensions/fm-aws-sso-login.ts" "$TMP_ROOT/.pi/extensions/"
-for lib in fm-aws-sso-login.ts fm-async-exec.ts fm-branch-dispatch.ts fm-operational-input.ts; do
+cp "$ROOT/.pi/extensions/fm-cloud-cli-login.ts" "$TMP_ROOT/.pi/extensions/"
+for lib in fm-cloud-cli-login.ts fm-cloud-cli-login-providers.ts fm-async-exec.ts fm-branch-dispatch.ts fm-operational-input.ts; do
   cp "$ROOT/.pi/extensions/lib/$lib" "$TMP_ROOT/.pi/extensions/lib/"
 done
 ln -s "$PI_PACKAGE_DIR" "$TMP_ROOT/node_modules/@earendil-works/pi-coding-agent"
 gate=$(NODE_NO_WARNINGS=1 FM_SSO_FIXTURE="$TMP_ROOT" node --input-type=module-typescript <<'TS'
-const { default: register } = await import(`${process.env.FM_SSO_FIXTURE}/.pi/extensions/fm-aws-sso-login.ts`);
+const { default: register } = await import(`${process.env.FM_SSO_FIXTURE}/.pi/extensions/fm-cloud-cli-login.ts`);
 const count = (env: Record<string, string>) => {
   const saved = { FM_TASK_ID: process.env.FM_TASK_ID, FM_TASK_INBOX: process.env.FM_TASK_INBOX };
   delete process.env.FM_TASK_ID;
@@ -398,7 +429,7 @@ const count = (env: Record<string, string>) => {
 };
 console.log([count({}), count({ FM_TASK_ID: "t1" }), count({ FM_TASK_INBOX: "/inbox" })].join("|"));
 TS
-) || fail "the AWS SSO login entrypoint could not load against the installed Pi package"
+) || fail "the cloud CLI login entrypoint could not load against the installed Pi package"
 [ "$gate" = "input,session_shutdown,user_bash||" ] \
   || fail "the entrypoint must register for Firstmate sessions and stay inert in task workers, got: $gate"
 pass "the entrypoint registers in a Firstmate session and stays inert in task workers"
